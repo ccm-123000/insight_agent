@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# 环境变量（提交 .env.example 作为模板）
+configs/.env
+
+# 运行产物
+logs/
+.deepagents/workspaces/
+
+# 前端
+fd/node_modules/
+fd/dist/
+fd/.vite/
+*.tsbuildinfo
+
+# IDE / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# data_agent（随仓库提供的副本）
+data_agent/.venv/
+data_agent/logs/
+data_agent/docker/embedding/bge-large-zh-v1.5/
+data_agent/conf/local.yaml
