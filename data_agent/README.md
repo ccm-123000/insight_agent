@@ -1,4 +1,4 @@
-# 掌柜问数 · data-agent
+# data_agent
 
 基于 **LangGraph** 的指标/维度问数智能体（NL2SQL）：把用户的自然语言问题转换成 SQL，
 在数据仓库（dw 库）中执行并返回结构化结果。它同时作为 **insight_agent** 的 `db_query` 工具后端使用。
@@ -31,7 +31,7 @@
 ## 二、目录结构
 
 ```
-data-agent/
+data_agent/
 ├── app/
 │   ├── agent/
 │   │   ├── context.py          # 运行时上下文（各 repository / embedding 客户端）
