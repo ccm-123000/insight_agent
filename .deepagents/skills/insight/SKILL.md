@@ -178,7 +178,8 @@ HTML 至少应包含：
 使用 [scripts/render_report.py](./scripts/render_report.py) 把 `analysis/report_payload.json` 渲染为 HTML：
 
 ```bash
-uv run python /home/kodey/agents/insight-agent/.deepagents/skills/insight/scripts/render_report.py \
+# 以 Skill 目录为基准（即含本 SKILL.md 的目录）
+uv run python scripts/render_report.py \
   --input analysis/report_payload.json \
   --output outputs/insight_report.html
 ```

@@ -8,6 +8,7 @@ from app.repositories import context_compaction_repo, conversation_repo, message
 from app.schemas import chat_schema
 from langchain_core.runnables import RunnableConfig
 from loguru import logger
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 async def _add_message(
@@ -16,17 +17,41 @@ async def _add_message(
     conversation_id: int,
     messages: list[dict],
     message: chat_schema.MessageSchema,
+    retry_times: int = 3,
 ):
-    """将消息写入会话上下文与数据库，并同步刷新对话更新时间"""
+    """将消息写入会话上下文与数据库，并同步刷新对话更新时间
+
+    (conversation_id, context_seq) 上有唯一约束，多个客户端并发写入时可能撞号，
+    这里捕获 IntegrityError 后重新取号重试，避免直接失败丢消息。
+    """
     # 将消息添加到消息列表
     messages.append(
         message_mapper.schema_to_langchain_message(
             message, user_id=user_id, conversation_id=conversation_id
         )
     )
-    # 存储到数据库
-    message_entity = message_mapper.schema_to_entity(message, conversation_id)
-    await message_repo.create(db_session, message_entity)
+
+    for attempt in range(retry_times):
+        # 存储到数据库
+        message_entity = message_mapper.schema_to_entity(message, conversation_id)
+        try:
+            await message_repo.create(db_session, message_entity)
+            break
+        except IntegrityError:
+            await db_session.rollback()
+            if attempt == retry_times - 1:
+                logger.error(
+                    f"{conversation_id=}: context_seq={message.context_seq} 连续冲突，放弃写入"
+                )
+                raise
+            new_seq = (
+                await message_repo.get_max_context_seq(db_session, conversation_id) + 1
+            )
+            logger.warning(
+                f"{conversation_id=}: context_seq={message.context_seq} 冲突，重取号为 {new_seq}"
+            )
+            message.context_seq = new_seq
+
     # 刷新对话更新时间
     await conversation_repo.touch_update_at(db_session, conversation_id)
 
@@ -76,11 +101,10 @@ async def stream_chat(
                 logger.info(f"{conversation_id=}: {summary_message=}")
 
                 # 将历史消息替换为压缩上下文
-                replace_cutoff_index = (
-                    cutoff_index
-                    - applied_cutoff_index
-                    + (1 if has_applied_summary else 0)
-                )
+                # cutoff_index 是「当前 messages 列表」中的下标（deepagents 会用
+                # cutoff_message_id 在当前列表中重新定位），因此两种情况下都应替换
+                # messages[:cutoff_index]，不能再额外 +1，否则会多丢一条消息。
+                replace_cutoff_index = cutoff_index - applied_cutoff_index
                 messages[:replace_cutoff_index] = [
                     {"role": "user", "content": summary_message}
                 ]
@@ -125,6 +149,19 @@ async def stream_chat(
         )
         await _add_message(db_session, user_id, conversation_id, messages, response)
         yield response
+
+    except IntegrityError as e:
+        # 顺序号冲突已由 _add_message 内部重试处理，走到这里说明重试耗尽，
+        # 单独提示，避免被下面的通用异常吞成「模型调用失败」
+        logger.exception(f"{conversation_id=}: message persist conflict: {e!r}")
+        await db_session.rollback()
+        cur_context_seq += 1
+        yield chat_schema.MessageSchema(
+            role="assistant",
+            parts=[chat_schema.TextContent(text="消息保存冲突，请重新发送一次。")],
+            finish_reason="stop",
+            context_seq=cur_context_seq,
+        )
 
     except Exception as e:
         logger.exception(f"{conversation_id=}: agent stream failed: {e!r}")

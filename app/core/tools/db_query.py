@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,17 @@ from langgraph.prebuilt.tool_node import ToolRuntime
 
 DB_QUERY_URL = CFG.data_agent.base_url + CFG.data_agent.query
 PREVIEW_ROWS = 5
+
+
+def _safe_file_stem(name: str) -> str:
+    """把模型给出的文件名清洗成安全的纯文件名
+
+    模型可能返回 '../x'、'C:/tmp/x' 或含 Windows 非法字符的名字，
+    这里只保留最后一段并替换非法字符，保证产物只会落在工作区内。
+    """
+    stem = Path(name.replace("\\", "/")).name
+    stem = re.sub(r'[<>:"|?*\x00-\x1f]', "_", stem).strip(". ")
+    return (stem or "数据库查询结果")[:100]
 
 async def _stream_db_query(query: str) -> AsyncIterator[dict[str, Any]]:
     """流式调用 data-agent 查询接口并产出 SSE 消息"""
@@ -139,22 +151,31 @@ async def db_query(
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     tabular_rows = _normalize_rows(result)
-    file_name = file_name or f"数据库查询结果_{timestamp}"
+    file_name = _safe_file_stem(file_name or f"数据库查询结果_{timestamp}")
 
     try:
+        # 与 README / Skill 约定一致：原始查询结果统一落在 workspace/db_query_results/
+        result_dir = workspace_dir / "db_query_results"
+        result_dir.mkdir(parents=True, exist_ok=True)
         if tabular_rows is not None:
-            file_path = workspace_dir / f"{file_name}.csv"
+            file_path = result_dir / f"{file_name}.csv"
             fields = _write_csv_result(file_path, tabular_rows)
             preview_rows = tabular_rows[:PREVIEW_ROWS]
             pandas_read_hint = f"pd.read_csv('{file_path.as_posix()}')"
         else:
-            file_path = workspace_dir / f"{file_name}.json"
+            file_path = result_dir / f"{file_name}.json"
             _write_json_result(file_path, result)
             fields = []
             preview_rows = (
                 result[:PREVIEW_ROWS] if isinstance(result, list) else [result]
             )
             pandas_read_hint = f"pd.read_json('{file_path.as_posix()}')"
+        # 兜底校验：清洗后的路径必须仍在工作区内
+        if workspace_dir.resolve() not in file_path.resolve().parents:
+            return {
+                "status": "error",
+                "message": "file path escapes workspace",
+            }
     except Exception as exc:
         return {
             "status": "error",

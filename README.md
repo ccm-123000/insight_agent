@@ -55,7 +55,7 @@ insight-agent/
 - MySQL 8（默认 `127.0.0.1:3306`）
 - Redis（默认 `127.0.0.1:6379`）
 - 认证服务（提供 `/api/introspection` 令牌校验）
-- Data Agent（提供 `/api/query` SSE 查询接口，见 `../data_agent`）
+- Data Agent（提供 `/api/query` SSE 查询接口，源码在本仓库 `data_agent/` 目录）
 
 ### 2. 安装依赖
 

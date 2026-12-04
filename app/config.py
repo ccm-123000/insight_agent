@@ -39,7 +39,14 @@ class LogCfg(BaseModel):
 # MCP 工具配置
 class MCPCfg(BaseModel):
     transport: str
-    url: str
+    # 网络型 transport(sse / streamable_http / websocket) 使用 url
+    url: str | None = None
+    # 标准输入输出型 transport(stdio) 使用 command / args / env
+    command: str | None = None
+    args: list[str] | None = None
+    env: dict[str, str] | None = None
+    # 网络型 transport 可选的额外请求头
+    headers: dict[str, str] | None = None
 
 # 模型配置
 class ModelCfg(BaseModel):

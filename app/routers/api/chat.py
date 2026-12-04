@@ -159,9 +159,16 @@ async def api_delete_conversations(
 
 @router.get("/ls/{conversation_id}")
 async def api_get_messages(
-    conversation_id: int, db_session: Annotated[AsyncSession, Depends(get_app_db)]
+    request: Request,
+    conversation_id: int,
+    db_session: Annotated[AsyncSession, Depends(get_app_db)],
 ) -> chat_schema.MessageListResponse:
     """获取某个对话所有消息"""
+    user_id = request.state.payload.sub
+    # 检查对话是否存在且属于当前用户，避免越权读取他人会话
+    conversation = await conversation_repo.get_by_id(db_session, conversation_id)
+    if (conversation is None) or (conversation.user_id != user_id):
+        raise chat_error.ConversationNotFound
     messages = await message_repo.ls(db_session, conversation_id)
     logger.info(f"Get messages: {conversation_id=}, message_count={len(messages)}")
     return chat_schema.MessageListResponse(
@@ -368,8 +375,11 @@ async def api_websocket_chat(
                         ).model_dump(mode="json")
                     )
                     continue
-                # 为用户消息添加 context_seq
-                cur_context_seq += 1
+                # 为用户消息分配 context_seq：每次从数据库取当前最大值，
+                # 避免多个标签页/设备同时接入同一会话时算出相同序号
+                cur_context_seq = await message_repo.get_max_context_seq(
+                    db_session, conversation_id
+                ) + 1
                 body.message.context_seq = cur_context_seq
             except (ValidationError, TypeError) as e:
                 await websocket.send_json(

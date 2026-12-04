@@ -40,3 +40,4 @@ CREATE TABLE `context_compaction` (
     FOREIGN KEY (`conversation_id`) REFERENCES `conversation` (`id`) ON DELETE CASCADE,
     INDEX idx_context_compaction_conversation_id (`conversation_id`),
     INDEX idx_context_compaction_end_seq (`conversation_id`, `end_seq`)
+) COMMENT '上下文压缩';

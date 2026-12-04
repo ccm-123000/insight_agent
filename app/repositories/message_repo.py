@@ -1,7 +1,7 @@
 """消息数据访问"""
 
 from app.entities.chat import Message
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,24 @@ async def create(db_session: AsyncSession, message: Message) -> Message:
     await db_session.commit()
     await db_session.refresh(message)
     return message
+
+
+async def get_max_context_seq(db_session: AsyncSession, conversation_id: int) -> int:
+    """获取会话当前最大的上下文顺序号
+
+    Args:
+        db_session: 数据库会话
+        conversation_id: 对话ID
+
+    Returns:
+        最大顺序号；会话内没有任何消息时返回 -1
+    """
+    stmt = select(func.max(Message.context_seq)).where(
+        Message.conversation_id == conversation_id
+    )
+    result = await db_session.execute(stmt)
+    max_seq = result.scalar()
+    return -1 if max_seq is None else int(max_seq)
 
 async def update_yn_by_ids(
     db_session: AsyncSession,

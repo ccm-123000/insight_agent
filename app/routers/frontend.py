@@ -58,19 +58,6 @@ def register_frontend(app: FastAPI) -> None:
     app.include_router(router)
 
 
-@router.get("/{full_path:path}")
-async def serve_spa(full_path: str):
-    # SPA 前端路由回退：未命中后端接口时统一返回 index.html
-    request_path = f"/{full_path}" if full_path else "/"
-    # 后端专用路径不能错误回退到前端首页，命中这些前缀时直接返回 404
-    if any(_matches_prefix(request_path, prefix) for prefix in SPA_EXCLUDED_PREFIXES):
-        raise HTTPException(status_code=404)
-    # 前端尚未构建或产物缺失时，明确返回 404，避免返回无意义的空响应
-    if not SPA_ENTRY_FILE.exists():
-        raise HTTPException(status_code=404, detail="Frontend build not found")
-    return FileResponse(SPA_ENTRY_FILE)
-
-
 @router.api_route(
     "/auth-api/{path:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -110,3 +97,17 @@ async def proxy_auth_api(path: str, request: Request) -> Response:
         },
         media_type=upstream_response.headers.get("content-type"),
     )
+
+
+# 注意：SPA 通配路由必须最后注册，否则会抢占 /auth-api 等具体路由（FastAPI 按注册顺序匹配）
+@router.get("/{full_path:path}")
+async def serve_spa(full_path: str):
+    # SPA 前端路由回退：未命中后端接口时统一返回 index.html
+    request_path = f"/{full_path}" if full_path else "/"
+    # 后端专用路径不能错误回退到前端首页，命中这些前缀时直接返回 404
+    if any(_matches_prefix(request_path, prefix) for prefix in SPA_EXCLUDED_PREFIXES):
+        raise HTTPException(status_code=404)
+    # 前端尚未构建或产物缺失时，明确返回 404，避免返回无意义的空响应
+    if not SPA_ENTRY_FILE.exists():
+        raise HTTPException(status_code=404, detail="Frontend build not found")
+    return FileResponse(SPA_ENTRY_FILE)

@@ -57,6 +57,32 @@ function PartView({ part }: { part: MessagePart }) {
   );
 }
 
+function AttachmentList({
+  attachments,
+  conversationId,
+}: {
+  attachments: Attachment[];
+  conversationId: number;
+}) {
+  if (attachments.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {attachments.map((attachment) => (
+        <button
+          key={attachment.path}
+          type="button"
+          onClick={() => void downloadAttachment(conversationId, attachment.path)}
+          className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
+        >
+          <FileText className="h-4 w-4 text-primary" />
+          <span className="max-w-[12rem] truncate">{attachment.raw_name}</span>
+          <Download className="h-3.5 w-3.5 text-muted-foreground" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function MessageBubble({ message, conversationId }: Props) {
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
@@ -71,6 +97,11 @@ export function MessageBubble({ message, conversationId }: Props) {
             <PartView key={index} part={part} />
           ))}
         </div>
+        {/* return_file 工具产出的文件挂在这类消息上，必须给出下载入口 */}
+        <AttachmentList
+          attachments={attachments}
+          conversationId={conversationId}
+        />
       </div>
     );
   }
@@ -108,26 +139,10 @@ export function MessageBubble({ message, conversationId }: Props) {
             ))}
           </div>
 
-          {attachments.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {attachments.map((attachment) => (
-                <button
-                  key={attachment.path}
-                  type="button"
-                  onClick={() =>
-                    void downloadAttachment(conversationId, attachment.path)
-                  }
-                  className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
-                >
-                  <FileText className="h-4 w-4 text-primary" />
-                  <span className="max-w-[12rem] truncate">
-                    {attachment.raw_name}
-                  </span>
-                  <Download className="h-3.5 w-3.5 text-muted-foreground" />
-                </button>
-              ))}
-            </div>
-          )}
+          <AttachmentList
+            attachments={attachments}
+            conversationId={conversationId}
+          />
         </div>
 
         <div

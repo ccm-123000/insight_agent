@@ -1,8 +1,10 @@
 """初始化数据库"""
 
 import asyncio
+import os
 import sys
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import asyncmy
 from loguru import logger
@@ -50,16 +52,29 @@ class DBInit:
         """生成 SQLAlchemy 表模型"""
         # 创建 SQLAlchemy 数据库引擎
         engine = create_engine(db_url)
-        # 创建元数据对象并反射数据库结构
-        metadata = MetaData()
-        metadata.reflect(engine)
-        # 使用 DeclarativeGenerator 生成模型代码
-        generator = DeclarativeGenerator(metadata, engine, [])
-        code = generator.generate()
-        # 将生成的代码写入文件
+        try:
+            # 创建元数据对象并反射数据库结构
+            metadata = MetaData()
+            metadata.reflect(engine)
+            # 反射不到任何表说明建库/建表失败，此时绝不能覆盖已有实体文件
+            if not metadata.tables:
+                raise RuntimeError(
+                    f"反射数据库结构为空，拒绝生成 ORM 实体: {output_path.name}（请先确认 SQL 是否执行成功）"
+                )
+            # 使用 DeclarativeGenerator 生成模型代码
+            generator = DeclarativeGenerator(metadata, engine, [])
+            code = generator.generate()
+            if not code or not code.strip():
+                raise RuntimeError(f"生成 ORM 实体为空: {output_path.name}")
+        finally:
+            engine.dispose()
+
+        # 先写临时文件再原子替换，避免生成过程中断导致实体文件被写坏
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(output_path, "w", encoding="utf-8") as f:
+        tmp_path = output_path.with_name(f"{output_path.name}.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
             f.write(code)
+        os.replace(tmp_path, output_path)
 
     async def init_db(self, db_sql_orm: list[tuple], max_workers: int = 5):
         """初始化数据库并导入数据"""
@@ -88,7 +103,6 @@ class DBInit:
                         progress.update(
                             task_id, advance=1, description=f"{db_name[:8]:<8}"
                         )
-
             # 并发执行任务
             await asyncio.gather(
                 *[
@@ -119,6 +133,7 @@ class MyInit(DBInit):
                 await cur.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
         except Exception as e:
             logger.exception(f"数据库 {db_name} 删除失败: {e}")
+            raise
         finally:
             conn.close()
 
@@ -129,6 +144,7 @@ class MyInit(DBInit):
                 await cur.execute(f"CREATE DATABASE `{db_name}` CHARACTER SET utf8mb4")
         except Exception as e:
             logger.exception(f"数据库 {db_name} 创建失败: {e}")
+            raise
         finally:
             conn.close()
 
@@ -137,19 +153,25 @@ class MyInit(DBInit):
             sql = f.read()
         conn = await asyncmy.connect(**self.conn_conf, db=db_name)
         try:
-            await conn.begin()
             async with conn.cursor() as cur:
                 await cur.execute(sql)
+            # DDL 在 MySQL 中隐式提交，这里显式提交保证连接状态一致
+            await conn.commit()
         except Exception as e:
             logger.exception(f"{sql_file_path.stem} 执行sql失败: {e}")
+            raise
         finally:
             conn.close()
 
     def get_sync_db_url(self, db_name: str):
-        return f"mysql+pymysql://{self.config.user}:{self.config.password}@{self.config.host}:{self.config.port}/{db_name}"
+        user = quote_plus(self.config.user or "")
+        password = quote_plus(self.config.password or "")
+        return f"mysql+pymysql://{user}:{password}@{self.config.host}:{self.config.port}/{db_name}"
 
     def get_async_db_url(self, db_name: str):
-        return f"mysql+asyncmy://{self.config.user}:{self.config.password}@{self.config.host}:{self.config.port}/{db_name}"
+        user = quote_plus(self.config.user or "")
+        password = quote_plus(self.config.password or "")
+        return f"mysql+asyncmy://{user}:{password}@{self.config.host}:{self.config.port}/{db_name}"
 
     async def check_db_exists(self, db_name: str) -> bool:
         """检查 MySQL 数据库是否存在"""

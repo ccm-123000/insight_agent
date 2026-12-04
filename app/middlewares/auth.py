@@ -46,7 +46,11 @@ async def authenticate_authorization(
     if not data.active:
         raise auth_error.InvalidAccessTokenError
 
-    return data.to_payload()
+    # 字段缺失属于认证服务响应异常，需转成 AppError 才能返回 502 而不是 500
+    try:
+        return data.to_payload()
+    except ValueError as e:
+        raise auth_error.AuthServiceResponseError(detail=str(e))
 
 async def middleware(request: Request, call_next: Callable) -> Response:
     """验证访问令牌"""
