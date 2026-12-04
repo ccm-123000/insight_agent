@@ -22,6 +22,7 @@ for _k, _v in {
     "REDIS_HOST": "127.0.0.1",
     "REDIS_PORT": "6379",
     "MODEL_API_KEY": "test",
+    "OPENAI_API_KEY": "sk-test",
 }.items():
     os.environ.setdefault(_k, _v)
 
@@ -249,6 +250,27 @@ def _():
         assert "不支持的 MCP transport" in str(exc)
     else:
         raise AssertionError("未知 transport 应当报错")
+
+
+@check("Agent：backend 传实例而非工厂（deepagents 0.7 已移除工厂支持）")
+def _():
+    from app.core import agent as agent_mod
+    from deepagents.backends import CompositeBackend
+
+    src = (ROOT / "app/core/agent.py").read_text(encoding="utf-8")
+    assert "backend=_build_backend(" in src
+    assert "backend=_backend_factory" not in src
+
+    backend = agent_mod._build_backend(ROOT / "tests" / "_tmp_ws")
+    assert isinstance(backend, CompositeBackend)
+
+    # 直接验证当前版本的 deepagents 会拒绝工厂
+    from deepagents import create_deep_agent
+
+    try:
+        create_deep_agent(model="openai:gpt-4o-mini", tools=[], backend=lambda rt: None)
+    except TypeError as exc:
+        assert "Backend factories were removed" in str(exc)
 
 
 if __name__ == "__main__":

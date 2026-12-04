@@ -1,6 +1,5 @@
 from asyncio import Lock
 from pathlib import Path
-from typing import Any
 
 from app.config import CFG
 from app.core.mcp import mcp_client
@@ -8,7 +7,6 @@ from app.core.tools import db_query, return_file
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, LocalShellBackend
 from langchain.chat_models import init_chat_model
-from langgraph.config import get_config
 from langgraph.graph.state import CompiledStateGraph
 
 # 路径常量
@@ -20,8 +18,9 @@ DEEPAGENTS_ROOT = UP2_DIR / ".deepagents"
 SKILLS_DIR = DEEPAGENTS_ROOT / "skills"
 WORKSPACES_DIR = DEEPAGENTS_ROOT / "workspaces"
 
-# 全局 Agent 实例
-_agent: CompiledStateGraph | None = None
+# 全局 Agent 实例（按会话工作区缓存）
+_agents: dict[str, CompiledStateGraph] = {}
+_MAX_CACHED_AGENTS = 64
 _agent_lock = Lock()
 
 def get_workspace_dir(user_id: int, conversation_id: int) -> Path:
@@ -30,14 +29,12 @@ def get_workspace_dir(user_id: int, conversation_id: int) -> Path:
     workspace_dir.mkdir(parents=True, exist_ok=True)
     return workspace_dir
 
-def _backend_factory(rt: Any) -> CompositeBackend:
-    """根据运行时配置动态创建工作区后端"""
-    config = get_config()
-    configurable = config.get("configurable", {})
-    workspace_dir = configurable.get("workspace_dir")
-    if workspace_dir is None:
-        raise ValueError("workspace_dir not found in config")
+def _build_backend(workspace_dir: Path) -> CompositeBackend:
+    """按工作区目录构建后端实例
 
+    deepagents 0.7 起不再接受 backend 工厂函数，必须传入已初始化的实例，
+    因此改为按会话工作区构建（Agent 也按工作区缓存）。
+    """
     # 工作区文件系统后端
     workspace_backend = LocalShellBackend(
         root_dir=Path(workspace_dir), virtual_mode=True, inherit_env=True
@@ -51,8 +48,9 @@ def _backend_factory(rt: Any) -> CompositeBackend:
         default=workspace_backend, routes={"/skills/": skills_backend}
     )
 
-async def _build_agent() -> CompiledStateGraph:
-    """创建全局复用的 Agent 实例"""
+
+async def _build_agent(workspace_dir: Path) -> CompiledStateGraph:
+    """创建 Agent 实例"""
     # 模型
     model_cfg = CFG.lm_config.models[CFG.lm_config.active]
     model = init_chat_model(
@@ -74,19 +72,25 @@ async def _build_agent() -> CompiledStateGraph:
     agent = create_deep_agent(
         model=model,
         tools=tools,
-        backend=_backend_factory,
+        backend=_build_backend(workspace_dir),
         skills=["/skills/"],
     )
 
     return agent
 
-async def get_agent() -> CompiledStateGraph:
-    """获取全局复用的 Agent 实例，不存在时按需创建"""
-    global _agent
-    if _agent is not None:
-        return _agent
+async def get_agent(workspace_dir: Path) -> CompiledStateGraph:
+    """获取指定工作区对应的 Agent 实例，不存在时按需创建并缓存"""
+    key = str(Path(workspace_dir))
+    cached = _agents.get(key)
+    if cached is not None:
+        return cached
 
     async with _agent_lock:
-        if _agent is None:
-            _agent = await _build_agent()
-        return _agent
+        cached = _agents.get(key)
+        if cached is None:
+            cached = await _build_agent(Path(workspace_dir))
+            # 简单上限控制，避免会话长期累积导致内存膨胀
+            if len(_agents) >= _MAX_CACHED_AGENTS:
+                _agents.pop(next(iter(_agents)))
+            _agents[key] = cached
+        return cached

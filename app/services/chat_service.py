@@ -83,7 +83,8 @@ async def stream_chat(
     try:
         workspace_dir = get_workspace_dir(user_id, conversation_id)
         config = RunnableConfig(configurable={"workspace_dir": str(workspace_dir)})
-        agent = await get_agent()
+        # backend 在 deepagents 0.7 需要实例，因此 Agent 按工作区构建/缓存
+        agent = await get_agent(workspace_dir)
 
         async for chunk in agent.astream(input={"messages": messages}, config=config):
             logger.info(f"{conversation_id=}: agent_response={chunk}")
